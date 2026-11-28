@@ -198,3 +198,4 @@ Bonus 11 için böyle hatamsı yazılar yani problem verdi. Ben de "jsr:@std/ass
 - `Bonus 10: Logging and request ids` (Her istek için tek satırlık JSON log, `X-Request-Id` yanıt başlığı ve hata gövdelerinde `requestId` eklendi)
 - `Bonus 15: Rate limiting` (`POST /auth/login` için 1 dakikada 5 hatalı denemeden sonra `429` ve `Retry-After` başlığı eklendi)
 - `Bonus 16: Caching with Deno KV` (`Deno.openKv()` ile `GET /api/tasks/:id` yanıtları 60 sn önbelleğe alındı ve `PATCH`/`PUT`/`DELETE` ile temizlendi)
+- `Bonus 8: OpenAPI and Swagger UI` (Zod şemalarından üretilen `GET /openapi.json` ve interaktif `GET /docs` Swagger UI eklendi)

@@ -160,6 +160,33 @@ export function createApp(db: Db, options: AppOptions = {}) {
     }
   }
 
+  // ── Zod şemaları ────────────────────────────────────────────────────────
+  const Credentials = z.object({
+    email: z.string().email(),
+    password: z.string().min(8),
+  });
+
+  const CreateTaskBody = z.object({
+    title: z.string().trim().min(1),
+    status: z.enum(TASK_STATUSES).optional(),
+    priority: z.enum(TASK_PRIORITIES).optional(),
+  });
+
+  const UpdateTaskBody = z.object({
+    title: z.string().trim().min(1).optional(),
+    status: z.enum(TASK_STATUSES).optional(),
+    priority: z.enum(TASK_PRIORITIES).optional(),
+  });
+
+  const TaskResponseSchema = z.object({
+    id: z.number().int(),
+    userId: z.number().int(),
+    title: z.string(),
+    status: z.enum(TASK_STATUSES),
+    priority: z.enum(TASK_PRIORITIES),
+    createdAt: z.number().int(),
+  });
+
   // ── Health & Readiness (Bonus 11) ───────────────────────────────────────
   app.get("/health", (c) => c.json({ ok: true }));
 
@@ -180,14 +207,20 @@ export function createApp(db: Db, options: AppOptions = {}) {
     }
   });
 
-  // ── OpenAPI 3.0 spec ────────────────────────────────────────────────────
+  // ── Bonus 8: Zod şemalarından üretilen OpenAPI 3.0 spec & Swagger UI ────
   app.get("/openapi.json", (c) => {
+    const credentialsSchema = z.toJSONSchema(Credentials, { target: "openapi-3.0" });
+    const createTaskSchema = z.toJSONSchema(CreateTaskBody, { target: "openapi-3.0" });
+    const updateTaskSchema = z.toJSONSchema(UpdateTaskBody, { target: "openapi-3.0" });
+    const taskSchema = z.toJSONSchema(TaskResponseSchema, { target: "openapi-3.0" });
+
     return c.json({
       openapi: "3.0.0",
       info: {
         title: "Tasks API",
         version: "1.0.0",
-        description: "Authenticated Tasks REST API built with Hono, Zod, and Drizzle ORM.",
+        description:
+          "Authenticated Tasks REST API built with Hono, Zod, and Drizzle ORM.",
       },
       components: {
         securitySchemes: {
@@ -197,47 +230,18 @@ export function createApp(db: Db, options: AppOptions = {}) {
           },
         },
         schemas: {
-          Credentials: {
-            type: "object",
-            required: ["email", "password"],
-            properties: {
-              email: { type: "string", format: "email" },
-              password: { type: "string", minLength: 8 },
-            },
-          },
-          CreateTask: {
-            type: "object",
-            required: ["title"],
-            properties: {
-              title: { type: "string", minLength: 1 },
-              status: { type: "string", enum: TASK_STATUSES, default: "todo" },
-              priority: { type: "string", enum: TASK_PRIORITIES, default: "medium" },
-            },
-          },
-          UpdateTask: {
-            type: "object",
-            properties: {
-              title: { type: "string", minLength: 1 },
-              status: { type: "string", enum: TASK_STATUSES },
-              priority: { type: "string", enum: TASK_PRIORITIES },
-            },
-          },
-          Task: {
-            type: "object",
-            properties: {
-              id: { type: "integer" },
-              userId: { type: "integer" },
-              title: { type: "string" },
-              status: { type: "string", enum: TASK_STATUSES },
-              priority: { type: "string", enum: TASK_PRIORITIES },
-              createdAt: { type: "integer" },
-            },
-          },
+          Credentials: credentialsSchema,
+          CreateTask: createTaskSchema,
+          UpdateTask: updateTaskSchema,
+          Task: taskSchema,
         },
       },
       paths: {
         "/health": {
-          get: { summary: "Health check", responses: { "200": { description: "OK" } } },
+          get: {
+            summary: "Health check",
+            responses: { "200": { description: "OK" } },
+          },
         },
         "/ready": {
           get: {
@@ -249,11 +253,28 @@ export function createApp(db: Db, options: AppOptions = {}) {
           },
         },
         "/openapi.json": {
-          get: { summary: "OpenAPI specification", responses: { "200": { description: "Spec JSON" } } },
+          get: {
+            summary: "OpenAPI 3.0 specification generated from Zod schemas",
+            responses: { "200": { description: "Spec JSON" } },
+          },
+        },
+        "/docs": {
+          get: {
+            summary: "Interactive Swagger UI",
+            responses: { "200": { description: "Swagger UI HTML page" } },
+          },
         },
         "/auth/register": {
           post: {
             summary: "Register a new user",
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Credentials" },
+                },
+              },
+            },
             responses: {
               "201": { description: "Created" },
               "400": { description: "Validation failed" },
@@ -264,6 +285,14 @@ export function createApp(db: Db, options: AppOptions = {}) {
         "/auth/login": {
           post: {
             summary: "Login and obtain bearer token",
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Credentials" },
+                },
+              },
+            },
             responses: {
               "200": { description: "Authenticated" },
               "400": { description: "Validation failed" },
@@ -276,56 +305,135 @@ export function createApp(db: Db, options: AppOptions = {}) {
           get: {
             summary: "List authenticated user's tasks",
             security: [{ bearerAuth: [] }],
-            responses: { "200": { description: "Paginated tasks" }, "401": { description: "Unauthorized" } },
+            parameters: [
+              {
+                name: "status",
+                in: "query",
+                schema: { type: "string", enum: TASK_STATUSES },
+              },
+              {
+                name: "priority",
+                in: "query",
+                schema: { type: "string", enum: TASK_PRIORITIES },
+              },
+              { name: "page", in: "query", schema: { type: "integer", default: 1 } },
+              { name: "limit", in: "query", schema: { type: "integer", default: 10 } },
+            ],
+            responses: {
+              "200": { description: "Paginated tasks" },
+              "401": { description: "Unauthorized" },
+            },
           },
           post: {
             summary: "Create a task",
             security: [{ bearerAuth: [] }],
-            responses: { "201": { description: "Created" }, "400": { description: "Validation failed" } },
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/CreateTask" },
+                },
+              },
+            },
+            responses: {
+              "201": { description: "Created" },
+              "400": { description: "Validation failed" },
+            },
           },
         },
         "/api/tasks/{id}": {
           get: {
             summary: "Get task by id (cached 60s in Deno KV)",
             security: [{ bearerAuth: [] }],
-            responses: { "200": { description: "Task" }, "403": { description: "Forbidden" }, "404": { description: "Not found" } },
+            parameters: [
+              { name: "id", in: "path", required: true, schema: { type: "integer" } },
+            ],
+            responses: {
+              "200": { description: "Task" },
+              "403": { description: "Forbidden" },
+              "404": { description: "Not found" },
+            },
           },
           patch: {
             summary: "Update task by id",
             security: [{ bearerAuth: [] }],
-            responses: { "200": { description: "Updated" }, "403": { description: "Forbidden" }, "404": { description: "Not found" } },
+            parameters: [
+              { name: "id", in: "path", required: true, schema: { type: "integer" } },
+            ],
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/UpdateTask" },
+                },
+              },
+            },
+            responses: {
+              "200": { description: "Updated" },
+              "403": { description: "Forbidden" },
+              "404": { description: "Not found" },
+            },
           },
           put: {
             summary: "Replace/update task by id",
             security: [{ bearerAuth: [] }],
-            responses: { "200": { description: "Updated" }, "403": { description: "Forbidden" }, "404": { description: "Not found" } },
+            parameters: [
+              { name: "id", in: "path", required: true, schema: { type: "integer" } },
+            ],
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/UpdateTask" },
+                },
+              },
+            },
+            responses: {
+              "200": { description: "Updated" },
+              "403": { description: "Forbidden" },
+              "404": { description: "Not found" },
+            },
           },
           delete: {
             summary: "Delete task by id",
             security: [{ bearerAuth: [] }],
-            responses: { "200": { description: "Deleted" }, "403": { description: "Forbidden" }, "404": { description: "Not found" } },
+            parameters: [
+              { name: "id", in: "path", required: true, schema: { type: "integer" } },
+            ],
+            responses: {
+              "200": { description: "Deleted" },
+              "403": { description: "Forbidden" },
+              "404": { description: "Not found" },
+            },
           },
         },
       },
     });
   });
 
-  // ── Zod şemaları ────────────────────────────────────────────────────────
-  const Credentials = z.object({
-    email: z.string().email(),
-    password: z.string().min(8),
-  });
-
-  const CreateTaskBody = z.object({
-    title: z.string().trim().min(1),
-    status: z.enum(TASK_STATUSES).optional(),
-    priority: z.enum(TASK_PRIORITIES).optional(),
-  });
-
-  const UpdateTaskBody = z.object({
-    title: z.string().trim().min(1).optional(),
-    status: z.enum(TASK_STATUSES).optional(),
-    priority: z.enum(TASK_PRIORITIES).optional(),
+  app.get("/docs", (c) => {
+    const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tasks API — Swagger UI</title>
+    <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
+  </head>
+  <body>
+    <div id="swagger-ui"></div>
+    <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+    <script>
+      window.onload = () => {
+        window.ui = SwaggerUIBundle({
+          url: "/openapi.json",
+          dom_id: "#swagger-ui",
+        });
+      };
+    </script>
+  </body>
+</html>`;
+    return c.html(html);
   });
 
   // ── Yardımcı: :id doğrulama ve sahiplik kontrolü ────────────────────────
@@ -567,4 +675,3 @@ export function createApp(db: Db, options: AppOptions = {}) {
 
   return app;
 }
-
