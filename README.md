@@ -1,5 +1,7 @@
 # Tasks API: MÜBECCEL FERİDE NUR TÜRKÜN, 2024502063
 
+**GitHub Repository:** https://github.com/mferidenurturkun/mis233-assignment5
+
 ## Run it
 
     cp .env.example .env
@@ -240,4 +242,4 @@ Bonus 12 için eklediğim Deno.cron() özelliği Deno'da henüz unstable olduğu
 - `Bonus 17: Containerize with Docker` (`Dockerfile` oluşturuldu)
 - `Bonus 18: CI pipeline with GitHub Actions` (`.github/workflows/ci.yml` ile otomatik type-check, lint ve test hattı eklendi)
 - `Bonus 19: Cloud deployment` (Deno Deploy `.github/workflows/deploy.yml` ve `fly.toml` bulut dağıtım yapılandırması eklendi)
-- `Bonus 20: Git repository` (GitHub reposunda düzenli commit geçmişiyle geliştirildi)
+- `Bonus 20: Git repository` (Düzenli commit geçmişi ve CI hattı ile GitHub üzerinde geliştirildi: https://github.com/mferidenurturkun/mis233-assignment5)
