@@ -211,7 +211,8 @@ Deno.cron("cleanup-expired-sessions-and-tasks", "0 * * * *", async () => {
     hint: Run again with `--unstable-cron` flag to enable this API.
 Watcher Process failed. Restarting on file change... 
 
-Bonus 12 için eklediğim Deno.cron() özelliği Deno'da henüz unstable olduğu için izin gerekiyormuş. deno.json dosyasındaki "unstable": ["kv"] satırını "unstable": ["kv", "cron"] olarak değştirdim.
+Bonus 12 için eklediğim Deno.cron() özelliği Deno'da henüz unstable olduğu için izin gerekiyormuş. deno.json dosyasındaki "unstable": ["kv"] satırını "unstable": ["kv", "cron"] olarak değştirdim. Ama herhalde çok sağlam patladım diye korktum :/
+
 
 
 
