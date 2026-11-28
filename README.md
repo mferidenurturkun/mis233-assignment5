@@ -185,6 +185,14 @@ Add a version requirement after the package name
 Bonus 11 için böyle hatamsı yazılar yani problem verdi. Ben de "jsr:@std/assert" ifadesini "@std/assert" olarak değştirdimm. 
 
 
+8. Bonus 2 için kayıt işlemine veritabanı güvenlik kilidi transaction ekledim. Ama Bonus 16 testinde veritabanını bilgisayarda dosya açmadan sadece bellekte file::memory: çalıştırdığım için, kayıt işlemi biter bitmez kütüphane bütün tabloları sıfırlıyormuş. Deno task test yapınca da şunu verdi
+
+Bonus 16: Deno KV caches GET /api/tasks/:id and invalidates on PATCH and DELETE => ./tests/bonus15_16_test.ts:56:6
+
+Testte bellekteki veritabanı file::memory: yerine Deno.makeTempFile ile geçici bir .db dosyası oluşturdum. Bu sayede işlem bitince tablolar silinmedi ve çalıştı.
+
+
+
 
 
 
@@ -199,3 +207,8 @@ Bonus 11 için böyle hatamsı yazılar yani problem verdi. Ben de "jsr:@std/ass
 - `Bonus 15: Rate limiting` (`POST /auth/login` için 1 dakikada 5 hatalı denemeden sonra `429` ve `Retry-After` başlığı eklendi)
 - `Bonus 16: Caching with Deno KV` (`Deno.openKv()` ile `GET /api/tasks/:id` yanıtları 60 sn önbelleğe alındı ve `PATCH`/`PUT`/`DELETE` ile temizlendi)
 - `Bonus 8: OpenAPI and Swagger UI` (Zod şemalarından üretilen `GET /openapi.json` ve interaktif `GET /docs` Swagger UI eklendi)
+- `Bonus 2: Soft delete, restore and transactions` (`POST /auth/register` içinde transaction, `DELETE /api/tasks/:id` soft delete ve `POST /api/tasks/:id/restore` eklendi)
+- `Bonus 3: N+1 query elimination` (`GET /api/me/summary` tek SQL toplama sorgusuyla eklendi)
+- `Bonus 4: Database indexes and EXPLAIN` (`idx_tasks_user_deleted_status` bileşik indeksi ve `EXPLAIN QUERY PLAN` testi eklendi)
+- `Bonus 5: Seed script` (`deno task seed` ile örnek kullanıcı ve görev oluşturan `src/seed.ts` eklendi)
+- `Bonus 9: Role-based access control` (`admin` rolü ve `GET /api/admin/tasks` uç noktası eklendi)

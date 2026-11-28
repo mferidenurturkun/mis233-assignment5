@@ -2,11 +2,18 @@
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "./db.ts";
 import { tasks, users } from "./schema.ts";
-import { checkPassword, createSession, hashPassword, requireAuth } from "./auth.ts";
+import {
+  checkPassword,
+  createSession,
+  hashPassword,
+  requireAdmin,
+  requireAuth,
+} from "./auth.ts";
 import type { Env } from "./auth.ts";
+import { config } from "./config.ts";
 
 const TASK_STATUSES = ["todo", "in-progress", "done"] as const;
 const TASK_PRIORITIES = ["low", "medium", "high"] as const;
@@ -23,6 +30,7 @@ type CacheEntry<T> = { value: T; expiresAt: number };
 export type AppOptions = {
   kv?: Deno.Kv;
   cacheTtlMs?: number;
+  adminCode?: string;
 };
 
 /** Build the whole application around a database, so tests can give it their own. */
@@ -30,6 +38,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
   const app = new Hono<Env>();
   const kv = options.kv;
   const taskItemCacheTtlMs = options.cacheTtlMs ?? 60_000; // Bonus 16: 60 saniye
+  const adminInviteCode = options.adminCode ?? config.JWT_SECRET;
 
   function getClientIp(c: Context<Env>): string {
     return (
@@ -166,6 +175,11 @@ export function createApp(db: Db, options: AppOptions = {}) {
     password: z.string().min(8),
   });
 
+  const RegisterBody = Credentials.extend({
+    welcomeTask: z.boolean().optional(),
+    adminCode: z.string().optional(),
+  });
+
   const CreateTaskBody = z.object({
     title: z.string().trim().min(1),
     status: z.enum(TASK_STATUSES).optional(),
@@ -184,6 +198,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
     title: z.string(),
     status: z.enum(TASK_STATUSES),
     priority: z.enum(TASK_PRIORITIES),
+    deletedAt: z.number().int().nullable(),
     createdAt: z.number().int(),
   });
 
@@ -266,7 +281,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
         },
         "/auth/register": {
           post: {
-            summary: "Register a new user",
+            summary: "Register a new user inside a database transaction",
             requestBody: {
               required: true,
               content: {
@@ -301,9 +316,26 @@ export function createApp(db: Db, options: AppOptions = {}) {
             },
           },
         },
+        "/api/me/summary": {
+          get: {
+            summary: "Single-query task counts grouped by status and priority",
+            security: [{ bearerAuth: [] }],
+            responses: { "200": { description: "Summary counts" } },
+          },
+        },
+        "/api/admin/tasks": {
+          get: {
+            summary: "List all users' active tasks (admin role required)",
+            security: [{ bearerAuth: [] }],
+            responses: {
+              "200": { description: "All tasks" },
+              "403": { description: "Admin role required" },
+            },
+          },
+        },
         "/api/tasks": {
           get: {
-            summary: "List authenticated user's tasks",
+            summary: "List authenticated user's active tasks",
             security: [{ bearerAuth: [] }],
             parameters: [
               {
@@ -343,7 +375,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
         },
         "/api/tasks/{id}": {
           get: {
-            summary: "Get task by id (cached 60s in Deno KV)",
+            summary: "Get active task by id (cached 60s in Deno KV)",
             security: [{ bearerAuth: [] }],
             parameters: [
               { name: "id", in: "path", required: true, schema: { type: "integer" } },
@@ -355,7 +387,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
             },
           },
           patch: {
-            summary: "Update task by id",
+            summary: "Update active task by id",
             security: [{ bearerAuth: [] }],
             parameters: [
               { name: "id", in: "path", required: true, schema: { type: "integer" } },
@@ -375,7 +407,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
             },
           },
           put: {
-            summary: "Replace/update task by id",
+            summary: "Replace/update active task by id",
             security: [{ bearerAuth: [] }],
             parameters: [
               { name: "id", in: "path", required: true, schema: { type: "integer" } },
@@ -395,13 +427,28 @@ export function createApp(db: Db, options: AppOptions = {}) {
             },
           },
           delete: {
-            summary: "Delete task by id",
+            summary: "Soft-delete task by id",
             security: [{ bearerAuth: [] }],
             parameters: [
               { name: "id", in: "path", required: true, schema: { type: "integer" } },
             ],
             responses: {
-              "200": { description: "Deleted" },
+              "200": { description: "Soft deleted" },
+              "403": { description: "Forbidden" },
+              "404": { description: "Not found" },
+            },
+          },
+        },
+        "/api/tasks/{id}/restore": {
+          post: {
+            summary: "Restore a soft-deleted task",
+            security: [{ bearerAuth: [] }],
+            parameters: [
+              { name: "id", in: "path", required: true, schema: { type: "integer" } },
+            ],
+            responses: {
+              "200": { description: "Restored task" },
+              "400": { description: "Task is not deleted" },
               "403": { description: "Forbidden" },
               "404": { description: "Not found" },
             },
@@ -443,20 +490,27 @@ export function createApp(db: Db, options: AppOptions = {}) {
     return Number.isSafeInteger(num) && num > 0 ? num : null;
   }
 
-  async function findOwnedTask(taskId: number, userId: number): Promise<OwnedTaskResult> {
+  async function findOwnedTask(
+    taskId: number,
+    userId: number,
+    includeDeleted = false,
+  ): Promise<OwnedTaskResult> {
     const [task] = await db.db.select().from(tasks).where(eq(tasks.id, taskId));
     if (!task) return { ok: false, status: 404, message: "task not found" };
     if (task.userId !== userId) return { ok: false, status: 403, message: "forbidden" };
+    if (!includeDeleted && task.deletedAt !== null) {
+      return { ok: false, status: 404, message: "task not found" };
+    }
     return { ok: true, task };
   }
 
-  // ── POST /auth/register ─────────────────────────────────────────────────
+  // ── POST /auth/register (Bonus 2: Transaction + Bonus 9: Role) ──────────
   app.post("/auth/register", async (c) => {
-    const parsed = Credentials.safeParse(await c.req.json().catch(() => ({})));
+    const parsed = RegisterBody.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) {
       return fail(c, 400, "validation failed", parsed.error.issues);
     }
-    const { email, password } = parsed.data;
+    const { email, password, welcomeTask, adminCode } = parsed.data;
 
     const existing = await db.db.select().from(users).where(eq(users.email, email));
     if (existing.length > 0) {
@@ -464,9 +518,32 @@ export function createApp(db: Db, options: AppOptions = {}) {
     }
 
     const passwordHash = await hashPassword(password);
-    const [user] = await db.db.insert(users).values({ email, passwordHash }).returning();
+    const role: "user" | "admin" = adminCode && adminCode === adminInviteCode
+      ? "admin"
+      : "user";
 
-    return c.json({ id: user.id, email: user.email }, 201);
+    const createdUser = await db.db.transaction(async (tx) => {
+      const [user] = await tx
+        .insert(users)
+        .values({ email, passwordHash, role })
+        .returning();
+
+      if (welcomeTask) {
+        await tx.insert(tasks).values({
+          userId: user.id,
+          title: "Welcome! Create your first task",
+          status: "todo",
+          priority: "medium",
+        });
+      }
+
+      return user;
+    });
+
+    return c.json(
+      { id: createdUser.id, email: createdUser.email, role: createdUser.role },
+      201,
+    );
   });
 
   // ── POST /auth/login ────────────────────────────────────────────────────
@@ -502,7 +579,68 @@ export function createApp(db: Db, options: AppOptions = {}) {
   // ── Auth middleware: /api/* altındaki her route için ───────────────────
   app.use("/api/*", requireAuth(db));
 
-  // ── GET /api/tasks ──────────────────────────────────────────────────────
+  // ── Bonus 3: GET /api/me/summary (Tek SQL sorgusu, N+1 yok) ─────────────
+  app.get("/api/me/summary", async (c) => {
+    const userId = c.get("userId");
+
+    const [row] = await db.db
+      .select({
+        total: sql<number>`count(*)`,
+        todo: sql<number>`coalesce(sum(case when ${tasks.status} = 'todo' then 1 else 0 end), 0)`,
+        inProgress: sql<number>`coalesce(sum(case when ${tasks.status} = 'in-progress' then 1 else 0 end), 0)`,
+        done: sql<number>`coalesce(sum(case when ${tasks.status} = 'done' then 1 else 0 end), 0)`,
+        low: sql<number>`coalesce(sum(case when ${tasks.priority} = 'low' then 1 else 0 end), 0)`,
+        medium: sql<number>`coalesce(sum(case when ${tasks.priority} = 'medium' then 1 else 0 end), 0)`,
+        high: sql<number>`coalesce(sum(case when ${tasks.priority} = 'high' then 1 else 0 end), 0)`,
+      })
+      .from(tasks)
+      .where(and(eq(tasks.userId, userId), isNull(tasks.deletedAt)));
+
+    return c.json({
+      total: Number(row?.total ?? 0),
+      byStatus: {
+        todo: Number(row?.todo ?? 0),
+        "in-progress": Number(row?.inProgress ?? 0),
+        done: Number(row?.done ?? 0),
+      },
+      byPriority: {
+        low: Number(row?.low ?? 0),
+        medium: Number(row?.medium ?? 0),
+        high: Number(row?.high ?? 0),
+      },
+    });
+  });
+
+  // ── Bonus 9: Admin RBAC endpoint ────────────────────────────────────────
+  app.get("/api/admin/tasks", requireAdmin(db), async (c) => {
+    const page = Number(c.req.query("page") ?? "1");
+    const limit = Number(c.req.query("limit") ?? "20");
+    if (
+      !Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 ||
+      limit > 100
+    ) {
+      return fail(c, 400, "invalid pagination parameters");
+    }
+
+    const whereClause = isNull(tasks.deletedAt);
+    const [countRow] = await db.db
+      .select({ count: sql<number>`count(*)` })
+      .from(tasks)
+      .where(whereClause);
+    const total = Number(countRow?.count ?? 0);
+
+    const items = await db.db
+      .select()
+      .from(tasks)
+      .where(whereClause)
+      .orderBy(asc(tasks.id))
+      .limit(limit)
+      .offset((page - 1) * limit);
+
+    return c.json({ items, page, limit, total });
+  });
+
+  // ── GET /api/tasks (aktif görevleri listeler, soft-deleted hariç) ───────
   app.get("/api/tasks", async (c) => {
     const userId = c.get("userId");
     const statusParam = c.req.query("status");
@@ -541,7 +679,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
       return c.json(cached.value);
     }
 
-    const conditions = [eq(tasks.userId, userId)];
+    const conditions = [eq(tasks.userId, userId), isNull(tasks.deletedAt)];
     if (statusParam !== undefined) {
       conditions.push(eq(tasks.status, statusParam as typeof TASK_STATUSES[number]));
     }
@@ -600,7 +738,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
     if (!taskId) return fail(c, 400, "invalid task id");
 
     const cachedTask = await getCachedTaskItem(taskId);
-    if (cachedTask) {
+    if (cachedTask && cachedTask.deletedAt === null) {
       if (cachedTask.userId !== userId) {
         return fail(c, 403, "forbidden");
       }
@@ -642,7 +780,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
     const [updated] = await db.db
       .update(tasks)
       .set(updates)
-      .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId)))
+      .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId), isNull(tasks.deletedAt)))
       .returning();
 
     await invalidateTaskCaches(userId, taskId);
@@ -652,7 +790,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
   app.patch("/api/tasks/:id", handleUpdateTask);
   app.put("/api/tasks/:id", handleUpdateTask);
 
-  // ── DELETE /api/tasks/:id ───────────────────────────────────────────────
+  // ── DELETE /api/tasks/:id (Bonus 2: Soft delete) ────────────────────────
   app.delete("/api/tasks/:id", async (c) => {
     const userId = c.get("userId");
     const taskId = parseTaskId(c.req.param("id"));
@@ -661,9 +799,37 @@ export function createApp(db: Db, options: AppOptions = {}) {
     const found = await findOwnedTask(taskId, userId);
     if (!found.ok) return fail(c, found.status, found.message);
 
-    await db.db.delete(tasks).where(and(eq(tasks.id, taskId), eq(tasks.userId, userId)));
+    const nowSec = Math.floor(Date.now() / 1000);
+    await db.db
+      .update(tasks)
+      .set({ deletedAt: nowSec })
+      .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId), isNull(tasks.deletedAt)));
+
     await invalidateTaskCaches(userId, taskId);
     return c.json({ deleted: true, id: taskId });
+  });
+
+  // ── POST /api/tasks/:id/restore (Bonus 2: Restore soft-deleted task) ────
+  app.post("/api/tasks/:id/restore", async (c) => {
+    const userId = c.get("userId");
+    const taskId = parseTaskId(c.req.param("id"));
+    if (!taskId) return fail(c, 400, "invalid task id");
+
+    const found = await findOwnedTask(taskId, userId, true);
+    if (!found.ok) return fail(c, found.status, found.message);
+
+    if (found.task.deletedAt === null) {
+      return fail(c, 400, "task is not deleted");
+    }
+
+    const [restored] = await db.db
+      .update(tasks)
+      .set({ deletedAt: null })
+      .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId), isNotNull(tasks.deletedAt)))
+      .returning();
+
+    await invalidateTaskCaches(userId, taskId);
+    return c.json(restored);
   });
 
   // ── 404 & Error handler ─────────────────────────────────────────────────

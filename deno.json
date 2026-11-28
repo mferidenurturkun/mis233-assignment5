@@ -5,6 +5,7 @@
     "start": "deno run -A src/main.ts",
     "test": "deno test -A",
     "check": "deno check src/*.ts tests/*.ts",
+    "seed": "deno run -A src/seed.ts",
     "fmt": "deno fmt",
     "lint": "deno lint",
     "ui:install": "cd ui && deno install",

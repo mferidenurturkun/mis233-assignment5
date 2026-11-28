@@ -1,32 +1,44 @@
 // MÜBECCEL FERİDE NUR TÜRKÜN, 2024502063
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
-// Worked example: the users table.
+// Users table (Bonus 9: RBAC role support)
 export const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   email: text("email").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
+  role: text("role", { enum: ["user", "admin"] }).notNull().default("user"),
   createdAt: integer("created_at").notNull().default(sql`(strftime('%s','now'))`),
 });
 
-// The sessions table is given: a login makes a row, a token finds it.
+// Sessions table
 export const sessions = sqliteTable("sessions", {
   token: text("token").primaryKey(),
   userId: integer("user_id").notNull().references(() => users.id),
   expiresAt: integer("expires_at").notNull(),
 });
 
-// R2: tasks tablosu — her görev bir kullanıcıya aittir
-export const tasks = sqliteTable("tasks", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  userId: integer("user_id").notNull().references(() => users.id),
-  title: text("title").notNull(),
-  status: text("status", { enum: ["todo", "in-progress", "done"] })
-    .notNull()
-    .default("todo"),
-  priority: text("priority", { enum: ["low", "medium", "high"] })
-    .notNull()
-    .default("medium"),
-  createdAt: integer("created_at").notNull().default(sql`(strftime('%s','now'))`),
-});
+// Tasks table (Bonus 2: soft delete `deletedAt`, Bonus 4: composite index)
+export const tasks = sqliteTable(
+  "tasks",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id").notNull().references(() => users.id),
+    title: text("title").notNull(),
+    status: text("status", { enum: ["todo", "in-progress", "done"] })
+      .notNull()
+      .default("todo"),
+    priority: text("priority", { enum: ["low", "medium", "high"] })
+      .notNull()
+      .default("medium"),
+    deletedAt: integer("deleted_at"),
+    createdAt: integer("created_at").notNull().default(sql`(strftime('%s','now'))`),
+  },
+  (table) => [
+    index("idx_tasks_user_deleted_status").on(
+      table.userId,
+      table.deletedAt,
+      table.status,
+    ),
+  ],
+);

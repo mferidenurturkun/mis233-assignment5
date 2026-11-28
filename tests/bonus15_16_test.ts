@@ -7,7 +7,6 @@ import { createApp } from "../src/app.ts";
 Deno.test("Bonus 15: rate limits /auth/login after 5 failed attempts with 429 and Retry-After", async () => {
   const app = await freshApp();
 
-  // Kullanıcıyı kaydet
   await app.request("/auth/register", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -54,7 +53,8 @@ Deno.test("Bonus 15: rate limits /auth/login after 5 failed attempts with 429 an
 });
 
 Deno.test("Bonus 16: Deno KV caches GET /api/tasks/:id and invalidates on PATCH and DELETE", async () => {
-  const db = createDb("file::memory:");
+  const file = await Deno.makeTempFile({ suffix: ".db" });
+  const db = createDb(`file:${file}`);
   await migrate(db);
   const kv = await Deno.openKv(":memory:");
 
@@ -152,4 +152,3 @@ Deno.test("Bonus 16: Deno KV caches GET /api/tasks/:id and invalidates on PATCH 
     db.client.close();
   }
 });
-
