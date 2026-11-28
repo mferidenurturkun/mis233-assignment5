@@ -18,17 +18,163 @@ Start the API first, then in a second terminal:
 The UI uses your routes exactly as described in the handout, so it starts to work as soon
 as register, login and the task routes do.
 
+
+
 ## Design decisions (R8)
 
-Tables, routes, and why. In your own words.
+1) users tablosunda kullanıcı maillerini ve bcryptjs ile hashlenen şifreleri koydum. Sessions tablosunda user id'ler le bağlantılı olan tokenleri sakladım. Bu tokenlerde geçici tokenler aslında. Belli bir ömürleri var çünkü sürekli sürekli kullanıcıya kontrol yapmak istemeyiz sen sen misin diye ama aynı zamanda da bir süre sonra kontrol etmemiz lazım ki yarın öbür gün bir başkası ele geçirirse  rhatça görevlere bakamasın ve kendisini doğrulatmak zorunda kalsın ki güvenlik riski oluşmasın. Task tablosunda ise her görevi user_id'leriyle kullanıcıya bağladım ve status ile priority'lerini kıstım  ki adam olsunlar.                                               
+
+
+2) auth'taki resgister ve login ile kimlik doğrulama sistemi kurdum. Yanlış girerlerse 401 mesajı fırlatmasını sağladım. Api'leri requireAuth'ın arkasına alıp her seferinde user id'sini kontrol etmesini sağladım. Bu sayede kimse başkasının  görevine erişeyemeyece. (403)                                                        
+
+
+3) Görevlerin hepsi bir anda gelip sistemi zorlamasın diye page ve limit sistemleri koydum ki sadece istenen, ve istenen miktarda görev gelsin. Total ile toplam kaç görevim olduğu sayılıyor. İtems'de zaten görevler oluyor. Ayırca PUT ve PATCH ikisini de çalışmasını yani desteklenmesini sağladım çünkü hazır arayüz PUT kullanırken testlerim ise PATCH kullanıyor.
+
+
+
 
 ## API with curl (R8)
 
-One working `curl` command with its real output for every route.
+
+### 1. Health check (`GET /health`)
+```powershell
+curl.exe -s http://localhost:8000/health
+```
+Çıktı:
+```json
+{"ok":true}
+```
+
+### 2. Kayıt (`POST /auth/register`)
+```powershell
+'{"email":"nur@example.com","password":"password123"}' | curl.exe -s -X POST http://localhost:8000/auth/register -H "content-type: application/json" -d "@-"
+```
+Çıktı:
+```json
+{"id":1,"email":"nur@example.com"}
+```
+
+### 3. Giriş (`POST /auth/login`)
+```powershell
+'{"email":"nur@example.com","password":"password123"}' | curl.exe -s -X POST http://localhost:8000/auth/login -H "content-type: application/json" -d "@-"
+```
+Çıktı:
+```json
+{"token":"841e5de0-0134-4e6f-a943-a32e480a20b5"}
+```
+
+### 4. Görev oluştur (`POST /api/tasks`)
+```powershell
+$TOKEN = "841e5de0-0134-4e6f-a943-a32e480a20b5"
+'{"title":"MIS 233 odevini tamamla","priority":"high"}' | curl.exe -s -X POST http://localhost:8000/api/tasks -H "content-type: application/json" -H "Authorization: Bearer $TOKEN" -d "@-"
+```
+Çıktı:
+```json
+{"id":1,"userId":1,"title":"MIS 233 odevini tamamla","status":"todo","priority":"high","createdAt":1795863307}
+```
+
+### 5. Görevleri listele (`GET /api/tasks`)
+```powershell
+curl.exe -s "http://localhost:8000/api/tasks?page=1&limit=10" -H "Authorization: Bearer $TOKEN"
+```
+Çıktı:
+```json
+{"items":[{"id":1,"userId":1,"title":"MIS 233 odevini tamamla","status":"todo","priority":"high","createdAt":1795863307}],"page":1,"limit":10,"total":1}
+```
+
+### 6. Tek görevi getir (`GET /api/tasks/1`)
+```powershell
+curl.exe -s http://localhost:8000/api/tasks/1 -H "Authorization: Bearer $TOKEN"
+```
+Çıktı:
+```json
+{"id":1,"userId":1,"title":"MIS 233 odevini tamamla","status":"todo","priority":"high","createdAt":1795863307}
+```
+
+### 7. Görevi güncelle (`PATCH /api/tasks/1`)
+```powershell
+'{"status":"done"}' | curl.exe -s -X PATCH http://localhost:8000/api/tasks/1 -H "content-type: application/json" -H "Authorization: Bearer $TOKEN" -d "@-"
+```
+Çıktı:
+```json
+{"id":1,"userId":1,"title":"MIS 233 odevini tamamla","status":"done","priority":"high","createdAt":1795863307}
+```
+
+### 8. Görevi sil (`DELETE /api/tasks/1`)
+```powershell
+curl.exe -s -X DELETE http://localhost:8000/api/tasks/1 -H "Authorization: Bearer $TOKEN"
+```
+Çıktı:
+```json
+{"deleted":true,"id":1}
+```
+
+
+
 
 ## My own log (R8)
 
-At least five real things that went wrong or surprised you, with the exact error message.
+
+1. deno task check çalıştırdım ama fail fonksiyonunun parametre tipini yanlış çıkardığım için ikinci parametreyi bulunumadı ve hata verdi.
+
+const fail = (c: Parameters<typeof app.get>[1] extends (c: infer C) => unknown ? C : never, status: number, message: string, issues?: unknown[]) =>
+  c.json({ error: message, ...(issues ? { issues } : {}) }, status as 400);
+
+app.get üzerinden tip türetmek yerine Hono'nun kendi Context tipini doğrudan import edip kullandım ve hata düzeldi.
+
+
+
+
+
+2. Görev rotalarından sonra deno task check çalıştırdım. Bir görevin bana ait olup olmadığını kontrol eden fonksiyonda hata kodunun undefined gelebileceğini düşünüp kızdı. Bir de URL'den gelen id değerinin undefined olma ihtimali yüzünden tip hatası verdi.
+
+Argument of type '403 | 404 | undefined' is not assignable to parameter of type 'ContentfulStatusCode'.`
+
+Argument of type 'string | undefined' is not assignable to parameter of type 'string'.`
+
+ Sonuca "ok: true" veya "ok: false" diye net bir etiket "OwnedTaskResult"  koydum ve "parseTaskId" fonksiyonunun undefined değer kabul etmesini sağladım.
+
+
+
+
+
+3. Yanlışlıkla auth ve tasks testlerini iki defa commitledim sanırım? Aslında pek emin de değilim bir kontrol etmem lazım :(((
+
+
+4. Offf evettttt hiç bir şey değiştirmemişim aslında. Neyse hayırlısı :P
+
+
+
+
+
+5. 
+
+PS C:\Users\mubec\Downloads\starter> curl.exe -s http://localhost:8000/health
+{"ok":true}
+
+
+PS C:\Users\mubec\Downloads\starter> curl.exe -s -X POST 
+http://localhost:8000/auth/register -H "content-type: application/json" -d "{\"email\":\"nur@example.com\",\"password\":\"password123\"}"
+{"error":"validation failed","issues":[{"expected":"string","code":"invalid_type","path":["email"],"message":"Invalid input: expected string, received undefined"},{"expected":"string","code":"invalid_type","path":["password"],"message":"Invalid input: expected string, received undefined"}]}
+
+PS C:\Users\mubec\Downloads\starter> curl.exe -s -X POST http://localhost:8000/auth/login -H "content-type: application/json" -d "{\"email\":\"nur@example.com\",\"password\":\"password123\"}"
+{"error":"validation failed","issues":[{"expected":"string","code":"invalid_type","path":["email"],"message":"Invalid input: expected string, received undefined"},{"expected":"string","code":"invalid_type","path":["password"],"message":"Invalid input: expected string, received undefined"}]}
+
+
+register ve login komutlarında terminal -d "..." içindeki \" tırnak işaretlerini temizlediği için sunucuya bozuk JSON gitti; kodumuzdaki .catch(() => ({})) de bunu boş obje {} saydığı için hata verdi.
+
+
+
+
+
+6. 
+
+http://127.0.0.1:5173/ 
+
+ile siteme giriş yaptım ama maalesef "müco@gmail.com" ile register olamadım. Bana "validation  failed" hatası verdi.  :( Sadece İngilizce harfler kullanmam gerekiyormuş. (ASCII) Ben de muco@gmail.com ile giriş yaptım. Şifremi de "123456789.." koydum. Bu sefer oldu neyseki :D Ayrıca curl için deneme amaçlı kullandığım "nur@example.com" maili de çalışıyordu elhamdülillah.  
+
+
+
 
 ## Bonuses claimed
 
