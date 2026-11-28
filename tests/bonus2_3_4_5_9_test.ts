@@ -164,4 +164,3 @@ Deno.test("Bonus 5 & 9: seed script populates admin/demo users and RBAC restrict
     db.client.close();
   }
 });
-

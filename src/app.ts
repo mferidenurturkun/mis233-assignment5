@@ -1,5 +1,5 @@
 // MÜBECCEL FERİDE NUR TÜRKÜN, 2024502063
-import { Hono, type Context } from "hono";
+import { type Context, Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
@@ -727,12 +727,24 @@ export function createApp(db: Db, options: AppOptions = {}) {
     const [row] = await db.db
       .select({
         total: sql<number>`count(*)`,
-        todo: sql<number>`coalesce(sum(case when ${tasks.status} = 'todo' then 1 else 0 end), 0)`,
-        inProgress: sql<number>`coalesce(sum(case when ${tasks.status} = 'in-progress' then 1 else 0 end), 0)`,
-        done: sql<number>`coalesce(sum(case when ${tasks.status} = 'done' then 1 else 0 end), 0)`,
-        low: sql<number>`coalesce(sum(case when ${tasks.priority} = 'low' then 1 else 0 end), 0)`,
-        medium: sql<number>`coalesce(sum(case when ${tasks.priority} = 'medium' then 1 else 0 end), 0)`,
-        high: sql<number>`coalesce(sum(case when ${tasks.priority} = 'high' then 1 else 0 end), 0)`,
+        todo: sql<
+          number
+        >`coalesce(sum(case when ${tasks.status} = 'todo' then 1 else 0 end), 0)`,
+        inProgress: sql<
+          number
+        >`coalesce(sum(case when ${tasks.status} = 'in-progress' then 1 else 0 end), 0)`,
+        done: sql<
+          number
+        >`coalesce(sum(case when ${tasks.status} = 'done' then 1 else 0 end), 0)`,
+        low: sql<
+          number
+        >`coalesce(sum(case when ${tasks.priority} = 'low' then 1 else 0 end), 0)`,
+        medium: sql<
+          number
+        >`coalesce(sum(case when ${tasks.priority} = 'medium' then 1 else 0 end), 0)`,
+        high: sql<
+          number
+        >`coalesce(sum(case when ${tasks.priority} = 'high' then 1 else 0 end), 0)`,
       })
       .from(tasks)
       .where(and(eq(tasks.userId, userId), isNull(tasks.deletedAt)));
@@ -811,8 +823,9 @@ export function createApp(db: Db, options: AppOptions = {}) {
       return fail(c, 400, "invalid pagination parameters");
     }
 
-    const cacheKey =
-      `u:${userId}:s=${statusParam ?? ""}:p=${priorityParam ?? ""}:pg=${page}:l=${limit}`;
+    const cacheKey = `u:${userId}:s=${statusParam ?? ""}:p=${
+      priorityParam ?? ""
+    }:pg=${page}:l=${limit}`;
     const cached = taskListCache.get(cacheKey);
     const now = Date.now();
     if (cached && now < cached.expiresAt) {
@@ -825,7 +838,9 @@ export function createApp(db: Db, options: AppOptions = {}) {
       conditions.push(eq(tasks.status, statusParam as typeof TASK_STATUSES[number]));
     }
     if (priorityParam !== undefined) {
-      conditions.push(eq(tasks.priority, priorityParam as typeof TASK_PRIORITIES[number]));
+      conditions.push(
+        eq(tasks.priority, priorityParam as typeof TASK_PRIORITIES[number]),
+      );
     }
 
     const whereClause = and(...conditions);
@@ -869,7 +884,11 @@ export function createApp(db: Db, options: AppOptions = {}) {
       .returning();
 
     await invalidateTaskCaches(userId);
-    broadcastTaskEvent(userId, { type: "task.created", taskId: created.id, task: created });
+    broadcastTaskEvent(userId, {
+      type: "task.created",
+      taskId: created.id,
+      task: created,
+    });
     return c.json(created, 201);
   });
 
@@ -946,7 +965,9 @@ export function createApp(db: Db, options: AppOptions = {}) {
     await db.db
       .update(tasks)
       .set({ deletedAt: nowSec })
-      .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId), isNull(tasks.deletedAt)));
+      .where(
+        and(eq(tasks.id, taskId), eq(tasks.userId, userId), isNull(tasks.deletedAt)),
+      );
 
     await invalidateTaskCaches(userId, taskId);
     broadcastTaskEvent(userId, { type: "task.deleted", taskId });
@@ -969,7 +990,9 @@ export function createApp(db: Db, options: AppOptions = {}) {
     const [restored] = await db.db
       .update(tasks)
       .set({ deletedAt: null })
-      .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId), isNotNull(tasks.deletedAt)))
+      .where(
+        and(eq(tasks.id, taskId), eq(tasks.userId, userId), isNotNull(tasks.deletedAt)),
+      )
       .returning();
 
     await invalidateTaskCaches(userId, taskId);

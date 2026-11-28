@@ -4,18 +4,40 @@ import drizzleConfig from "../drizzle.config.ts";
 import { verifyJwt } from "../src/auth.ts";
 import { createDb, migrate } from "../src/db.ts";
 import { createApp } from "../src/app.ts";
+import { Pool } from "../src/pool.ts";
 import { freshApp } from "./helpers.ts";
 
-Deno.test("Bonus 1: drizzle.config.ts and initial SQL migration file are present", async () => {
+Deno.test("Bonus 1: drizzle.config.ts and two SQL migration files are present", async () => {
   assertEquals(drizzleConfig.schema, "./src/schema.ts");
   assertEquals(drizzleConfig.out, "./drizzle");
   assertEquals(drizzleConfig.dialect, "sqlite");
 
-  const sqlText = await Deno.readTextFile("./drizzle/0000_init.sql");
-  assertEquals(sqlText.includes("CREATE TABLE IF NOT EXISTS tasks"), true);
+  const sql0 = await Deno.readTextFile("./drizzle/0000_init.sql");
+  const sql1 = await Deno.readTextFile("./drizzle/0001_due_date.sql");
+  assertEquals(sql0.includes("CREATE TABLE IF NOT EXISTS tasks"), true);
+  assertEquals(sql1.includes("ADD COLUMN due_date"), true);
 });
 
-Deno.test("Bonus 6 & 7: JWT authentication, refresh token rotation, and logout revocation", async () => {
+Deno.test("Bonus 6 (Option B): Pool<T> caps concurrency at 3 across 20 concurrent jobs", async () => {
+  const pool = new Pool([1, 2, 3]);
+  let active = 0;
+  let maxObserved = 0;
+
+  const jobs = Array.from({ length: 20 }, (_, i) =>
+    pool.use(async (connId) => {
+      active += 1;
+      if (active > maxObserved) maxObserved = active;
+      await new Promise((r) => setTimeout(r, 10));
+      active -= 1;
+      return `${connId}-${i}`;
+    }));
+
+  const results = await Promise.all(jobs);
+  assertEquals(results.length, 20);
+  assertEquals(maxObserved, 3);
+});
+
+Deno.test("Bonus 7: JWT authentication, refresh token rotation, and logout revocation", async () => {
   const app = await freshApp();
 
   await app.request("/auth/register", {
@@ -72,7 +94,7 @@ Deno.test("Bonus 6 & 7: JWT authentication, refresh token rotation, and logout r
   assertEquals(afterLogoutRes.status, 401);
 });
 
-Deno.test("Bonus 14: upload, list, and download task file attachments", async () => {
+Deno.test("Bonus 12: upload, list, and download task file attachments", async () => {
   const dbFile = await Deno.makeTempFile({ suffix: ".db" });
   const uploadsDir = await Deno.makeTempDir();
   const db = createDb(`file:${dbFile}`);
@@ -103,7 +125,6 @@ Deno.test("Bonus 14: upload, list, and download task file attachments", async ()
     });
     const task = await taskRes.json();
 
-    // Dosya yükle
     const form = new FormData();
     form.append(
       "file",
@@ -119,7 +140,6 @@ Deno.test("Bonus 14: upload, list, and download task file attachments", async ()
     const uploaded = await uploadRes.json();
     assertEquals(uploaded.filename, "notlar.txt");
 
-    // Ekleri listele
     const listRes = await app.request(`/api/tasks/${task.id}/attachments`, {
       headers: { authorization: `Bearer ${token}` },
     });
@@ -127,7 +147,6 @@ Deno.test("Bonus 14: upload, list, and download task file attachments", async ()
     const listBody = await listRes.json();
     assertEquals(listBody.items.length, 1);
 
-    // Dosyayı indir ve içeriği doğrula
     const downloadRes = await app.request(
       `/api/tasks/${task.id}/attachments/${uploaded.id}`,
       { headers: { authorization: `Bearer ${token}` } },

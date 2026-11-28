@@ -43,4 +43,3 @@ Deno.test("Bonus 11: GET /health and GET /ready verify server and database", asy
   assertEquals(downBody.ok, false);
   assertEquals(downBody.db, "unavailable");
 });
-

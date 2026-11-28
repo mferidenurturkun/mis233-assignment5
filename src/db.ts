@@ -1,15 +1,27 @@
 // MÜBECCEL FERİDE NUR TÜRKÜN, 2024502063
 import { drizzle } from "drizzle-orm/libsql";
-import { createClient } from "@libsql/client";
+import { type Client, createClient } from "@libsql/client";
 import * as schema from "./schema.ts";
+import { Pool } from "./pool.ts";
 
 export type Db = ReturnType<typeof createDb>;
 
-/** Open a database. Tests pass "file::memory:" or a temporary file. */
-export function createDb(url: string) {
-  const client = createClient({ url });
+/** Open a database with a connection pool (Bonus 6 Option B) and cloud token support (Bonus 19). */
+export function createDb(url: string, poolSize = 4) {
+  const authToken = Deno.env.get("DATABASE_AUTH_TOKEN");
+  const isMemory = url === "file::memory:" || url === ":memory:";
+  const count = isMemory ? 1 : Math.max(1, poolSize);
+
+  const clients: Client[] = [];
+  for (let i = 0; i < count; i++) {
+    clients.push(authToken ? createClient({ url, authToken }) : createClient({ url }));
+  }
+
+  const client = clients[0];
   const db = drizzle(client, { schema });
-  return { db, client };
+  const pool = new Pool(clients.map((c) => drizzle(c, { schema })));
+
+  return { db, client, pool, clients };
 }
 
 /** Create the tables and indexes if they do not exist yet. */
@@ -35,6 +47,7 @@ export async function migrate({ client }: Db) {
          CHECK(status IN ('todo','in-progress','done')),
        priority TEXT NOT NULL DEFAULT 'medium'
          CHECK(priority IN ('low','medium','high')),
+       due_date INTEGER,
        deleted_at INTEGER,
        created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
      )`,
@@ -50,7 +63,6 @@ export async function migrate({ client }: Db) {
      )`,
   ]);
 
-  // Mevcut yerel veritabanı dosyaları için eksik sütunları güvenle ekle
   const userCols = await client.execute("PRAGMA table_info(users)");
   if (!userCols.rows.some((r) => String(r.name) === "role")) {
     await client.execute(
@@ -59,6 +71,9 @@ export async function migrate({ client }: Db) {
   }
 
   const taskCols = await client.execute("PRAGMA table_info(tasks)");
+  if (!taskCols.rows.some((r) => String(r.name) === "due_date")) {
+    await client.execute("ALTER TABLE tasks ADD COLUMN due_date INTEGER");
+  }
   if (!taskCols.rows.some((r) => String(r.name) === "deleted_at")) {
     await client.execute("ALTER TABLE tasks ADD COLUMN deleted_at INTEGER");
   }

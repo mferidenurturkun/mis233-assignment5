@@ -18,7 +18,7 @@ export const sessions = sqliteTable("sessions", {
   expiresAt: integer("expires_at").notNull(),
 });
 
-// Tasks table (Bonus 2: soft delete `deletedAt`, Bonus 4: composite index)
+// Tasks table (Bonus 1: dueDate migration, Bonus 2: soft delete, Bonus 4: index)
 export const tasks = sqliteTable(
   "tasks",
   {
@@ -31,6 +31,7 @@ export const tasks = sqliteTable(
     priority: text("priority", { enum: ["low", "medium", "high"] })
       .notNull()
       .default("medium"),
+    dueDate: integer("due_date"),
     deletedAt: integer("deleted_at"),
     createdAt: integer("created_at").notNull().default(sql`(strftime('%s','now'))`),
   },
@@ -43,7 +44,7 @@ export const tasks = sqliteTable(
   ],
 );
 
-// Attachments table (Bonus 14: task file uploads)
+// Attachments table (Bonus 12: task file uploads)
 export const attachments = sqliteTable(
   "attachments",
   {

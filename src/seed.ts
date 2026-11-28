@@ -1,7 +1,7 @@
 // MÜBECCEL FERİDE NUR TÜRKÜN, 2024502063
 import { eq } from "drizzle-orm";
 import { config } from "./config.ts";
-import { createDb, migrate, type Db } from "./db.ts";
+import { createDb, type Db, migrate } from "./db.ts";
 import { hashPassword } from "./auth.ts";
 import { tasks, users } from "./schema.ts";
 

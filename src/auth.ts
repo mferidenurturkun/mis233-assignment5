@@ -165,24 +165,22 @@ export async function userIdFromToken(db: Db, token: string): Promise<number | n
 export type Env = { Variables: { userId: number; requestId: string } };
 
 /** Token'ı okur, geçerliyse userId'yi context'e yazar, değilse 401 döner. */
-export const requireAuth = (db: Db): MiddlewareHandler<Env> =>
-  async (c, next) => {
-    const token = (c.req.header("authorization") ?? "").replace("Bearer ", "");
-    const id = await userIdFromToken(db, token);
-    if (id === null) {
-      return c.json({ error: "unauthorized", requestId: c.get("requestId") }, 401);
-    }
-    c.set("userId", id);
-    await next();
-  };
+export const requireAuth = (db: Db): MiddlewareHandler<Env> => async (c, next) => {
+  const token = (c.req.header("authorization") ?? "").replace("Bearer ", "");
+  const id = await userIdFromToken(db, token);
+  if (id === null) {
+    return c.json({ error: "unauthorized", requestId: c.get("requestId") }, 401);
+  }
+  c.set("userId", id);
+  await next();
+};
 
 /** Bonus 9: Kullanıcının admin rolüne sahip olduğunu doğrular, değilse 403 döner. */
-export const requireAdmin = (db: Db): MiddlewareHandler<Env> =>
-  async (c, next) => {
-    const userId = c.get("userId");
-    const [user] = await db.db.select().from(users).where(eq(users.id, userId));
-    if (!user || user.role !== "admin") {
-      return c.json({ error: "admin role required", requestId: c.get("requestId") }, 403);
-    }
-    await next();
-  };
+export const requireAdmin = (db: Db): MiddlewareHandler<Env> => async (c, next) => {
+  const userId = c.get("userId");
+  const [user] = await db.db.select().from(users).where(eq(users.id, userId));
+  if (!user || user.role !== "admin") {
+    return c.json({ error: "admin role required", requestId: c.get("requestId") }, 403);
+  }
+  await next();
+};
