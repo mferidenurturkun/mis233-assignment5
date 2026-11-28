@@ -182,3 +182,4 @@ ile siteme giriş yaptım ama maalesef "müco@gmail.com" ile register olamadım.
 - `Bonus 2: Rate limit and cache` (Handout Bonus 15 & 16: rate limiting ve cache eklendi)
 - `Bonus 3: Docker` (Handout Bonus 17: `Dockerfile` oluşturuldu)
 - `Bonus 4: Git repository` (Handout Bonus 20: GitHub reposunda düzenli commit geçmişiyle geliştirildi)
+- `Bonus 11: Health, readiness and configuration` (`src/config.ts` ile doğrulanmış konfigürasyon ve `GET /ready` eklendi)

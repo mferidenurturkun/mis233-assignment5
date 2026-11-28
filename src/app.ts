@@ -30,7 +30,7 @@ export function createApp(db: Db) {
     issues?: unknown[],
   ) => c.json({ error: message, ...(issues ? { issues } : {}) }, status);
 
-  // ── Bonus 2: Rate Limit & Cache ─────────────────────────────────────────
+  // ── Rate Limit & Cache ──────────────────────────────────────────────────
   const rateBuckets = new Map<string, RateEntry>();
   const RATE_WINDOW_MS = 60_000;
   const RATE_MAX_REQUESTS = 120;
@@ -69,10 +69,19 @@ export function createApp(db: Db) {
     }
   }
 
-  // ── Health ──────────────────────────────────────────────────────────────
+  // ── Health & Readiness (Bonus 11) ───────────────────────────────────────
   app.get("/health", (c) => c.json({ ok: true }));
 
-  // ── Bonus 1: OpenAPI 3.0 spec ──────────────────────────────────────────
+  app.get("/ready", async (c) => {
+    try {
+      await db.client.execute("SELECT 1");
+      return c.json({ ok: true, db: "ok" });
+    } catch {
+      return c.json({ ok: false, db: "unavailable", error: "database unavailable" }, 503);
+    }
+  });
+
+  // ── OpenAPI 3.0 spec ────────────────────────────────────────────────────
   app.get("/openapi.json", (c) => {
     return c.json({
       openapi: "3.0.0",
@@ -130,6 +139,15 @@ export function createApp(db: Db) {
       paths: {
         "/health": {
           get: { summary: "Health check", responses: { "200": { description: "OK" } } },
+        },
+        "/ready": {
+          get: {
+            summary: "Readiness check (verifies database connection)",
+            responses: {
+              "200": { description: "Ready" },
+              "503": { description: "Database unavailable" },
+            },
+          },
         },
         "/openapi.json": {
           get: { summary: "OpenAPI specification", responses: { "200": { description: "Spec JSON" } } },
@@ -232,17 +250,14 @@ export function createApp(db: Db) {
     }
     const { email, password } = parsed.data;
 
-    // Email daha önce alınmış mı?
     const existing = await db.db.select().from(users).where(eq(users.email, email));
     if (existing.length > 0) {
       return fail(c, 409, "email already taken");
     }
 
-    // Şifreyi hashle, kullanıcıyı kaydet
     const passwordHash = await hashPassword(password);
     const [user] = await db.db.insert(users).values({ email, passwordHash }).returning();
 
-    // Hash'i asla döndürme!
     return c.json({ id: user.id, email: user.email }, 201);
   });
 
@@ -254,10 +269,8 @@ export function createApp(db: Db) {
     }
     const { email, password } = parsed.data;
 
-    // Kullanıcıyı bul
     const [user] = await db.db.select().from(users).where(eq(users.email, email));
 
-    // Yanlış email veya yanlış şifre → aynı mesaj (güvenlik!)
     if (!user || !(await checkPassword(password, user.passwordHash))) {
       return fail(c, 401, "invalid email or password");
     }
@@ -427,4 +440,3 @@ export function createApp(db: Db) {
 
   return app;
 }
-
