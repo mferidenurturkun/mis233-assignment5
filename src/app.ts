@@ -11,16 +11,33 @@ import type { Env } from "./auth.ts";
 const TASK_STATUSES = ["todo", "in-progress", "done"] as const;
 const TASK_PRIORITIES = ["low", "medium", "high"] as const;
 
+type TaskRow = typeof tasks.$inferSelect;
+
 type OwnedTaskResult =
-  | { ok: true; task: typeof tasks.$inferSelect }
+  | { ok: true; task: TaskRow }
   | { ok: false; status: 403 | 404; message: string };
 
 type RateEntry = { count: number; resetAt: number };
 type CacheEntry<T> = { value: T; expiresAt: number };
 
+export type AppOptions = {
+  kv?: Deno.Kv;
+  cacheTtlMs?: number;
+};
+
 /** Build the whole application around a database, so tests can give it their own. */
-export function createApp(db: Db) {
+export function createApp(db: Db, options: AppOptions = {}) {
   const app = new Hono<Env>();
+  const kv = options.kv;
+  const taskItemCacheTtlMs = options.cacheTtlMs ?? 60_000; // Bonus 16: 60 saniye
+
+  function getClientIp(c: Context<Env>): string {
+    return (
+      c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
+      c.req.header("x-real-ip") ||
+      "local"
+    );
+  }
 
   // ── Bonus 10: Request ID & Structured JSON Request Logging ──────────────
   app.use("*", async (c, next) => {
@@ -63,16 +80,13 @@ export function createApp(db: Db) {
       status,
     );
 
-  // ── Rate Limit & Cache ──────────────────────────────────────────────────
+  // ── Genel Rate Limit (120 istek / dk) ───────────────────────────────────
   const rateBuckets = new Map<string, RateEntry>();
   const RATE_WINDOW_MS = 60_000;
   const RATE_MAX_REQUESTS = 120;
 
   app.use("*", async (c, next) => {
-    const clientKey =
-      c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
-      c.req.header("x-real-ip") ||
-      "local";
+    const clientKey = getClientIp(c);
     const now = Date.now();
     const current = rateBuckets.get(clientKey);
 
@@ -90,15 +104,59 @@ export function createApp(db: Db) {
     await next();
   });
 
-  const taskCache = new Map<string, CacheEntry<unknown>>();
-  const CACHE_TTL_MS = 10_000;
+  // ── Bonus 15: /auth/login Hatalı Giriş Rate Limiter (5 deneme / dk) ─────
+  const loginFailures = new Map<string, RateEntry>();
+  const LOGIN_WINDOW_MS = 60_000;
+  const LOGIN_MAX_FAILURES = 5;
 
-  function invalidateUserTaskCache(userId: number) {
+  function recordFailedLogin(ip: string, now: number) {
+    const entry = loginFailures.get(ip);
+    if (!entry || now >= entry.resetAt) {
+      loginFailures.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    } else {
+      entry.count += 1;
+    }
+  }
+
+  // ── Bonus 16: Deno KV Tekil Görev Cache + Liste Cache ───────────────────
+  const fallbackItemCache = new Map<string, CacheEntry<TaskRow>>();
+  const taskListCache = new Map<string, CacheEntry<unknown>>();
+  const LIST_CACHE_TTL_MS = 10_000;
+
+  async function getCachedTaskItem(taskId: number): Promise<TaskRow | null> {
+    if (kv) {
+      const entry = await kv.get<TaskRow>(["task", taskId]);
+      return entry.value ?? null;
+    }
+    const local = fallbackItemCache.get(`task:${taskId}`);
+    if (local && Date.now() < local.expiresAt) return local.value;
+    fallbackItemCache.delete(`task:${taskId}`);
+    return null;
+  }
+
+  async function setCachedTaskItem(task: TaskRow): Promise<void> {
+    if (kv) {
+      await kv.set(["task", task.id], task, { expireIn: taskItemCacheTtlMs });
+      return;
+    }
+    fallbackItemCache.set(`task:${task.id}`, {
+      value: task,
+      expiresAt: Date.now() + taskItemCacheTtlMs,
+    });
+  }
+
+  async function invalidateTaskCaches(userId: number, taskId?: number): Promise<void> {
     const prefix = `u:${userId}:`;
-    for (const key of taskCache.keys()) {
+    for (const key of taskListCache.keys()) {
       if (key.startsWith(prefix)) {
-        taskCache.delete(key);
+        taskListCache.delete(key);
       }
+    }
+    if (taskId !== undefined) {
+      if (kv) {
+        await kv.delete(["task", taskId]);
+      }
+      fallbackItemCache.delete(`task:${taskId}`);
     }
   }
 
@@ -210,6 +268,7 @@ export function createApp(db: Db) {
               "200": { description: "Authenticated" },
               "400": { description: "Validation failed" },
               "401": { description: "Invalid email or password" },
+              "429": { description: "Too many failed login attempts" },
             },
           },
         },
@@ -227,7 +286,7 @@ export function createApp(db: Db) {
         },
         "/api/tasks/{id}": {
           get: {
-            summary: "Get task by id",
+            summary: "Get task by id (cached 60s in Deno KV)",
             security: [{ bearerAuth: [] }],
             responses: { "200": { description: "Task" }, "403": { description: "Forbidden" }, "404": { description: "Not found" } },
           },
@@ -304,6 +363,16 @@ export function createApp(db: Db) {
 
   // ── POST /auth/login ────────────────────────────────────────────────────
   app.post("/auth/login", async (c) => {
+    const ip = getClientIp(c);
+    const now = Date.now();
+    const failEntry = loginFailures.get(ip);
+
+    if (failEntry && now < failEntry.resetAt && failEntry.count >= LOGIN_MAX_FAILURES) {
+      const retryAfterSec = Math.max(1, Math.ceil((failEntry.resetAt - now) / 1000));
+      c.header("Retry-After", String(retryAfterSec));
+      return fail(c, 429, "too many failed login attempts");
+    }
+
     const parsed = Credentials.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) {
       return fail(c, 400, "validation failed", parsed.error.issues);
@@ -313,9 +382,11 @@ export function createApp(db: Db) {
     const [user] = await db.db.select().from(users).where(eq(users.email, email));
 
     if (!user || !(await checkPassword(password, user.passwordHash))) {
+      recordFailedLogin(ip, now);
       return fail(c, 401, "invalid email or password");
     }
 
+    loginFailures.delete(ip);
     const token = await createSession(db, user.id);
     return c.json({ token });
   });
@@ -355,7 +426,7 @@ export function createApp(db: Db) {
 
     const cacheKey =
       `u:${userId}:s=${statusParam ?? ""}:p=${priorityParam ?? ""}:pg=${page}:l=${limit}`;
-    const cached = taskCache.get(cacheKey);
+    const cached = taskListCache.get(cacheKey);
     const now = Date.now();
     if (cached && now < cached.expiresAt) {
       c.header("X-Cache", "HIT");
@@ -387,7 +458,7 @@ export function createApp(db: Db) {
       .offset((page - 1) * limit);
 
     const payload = { items, page, limit, total };
-    taskCache.set(cacheKey, { value: payload, expiresAt: now + CACHE_TTL_MS });
+    taskListCache.set(cacheKey, { value: payload, expiresAt: now + LIST_CACHE_TTL_MS });
     c.header("X-Cache", "MISS");
     return c.json(payload);
   });
@@ -410,19 +481,30 @@ export function createApp(db: Db) {
       })
       .returning();
 
-    invalidateUserTaskCache(userId);
+    await invalidateTaskCaches(userId);
     return c.json(created, 201);
   });
 
-  // ── GET /api/tasks/:id ──────────────────────────────────────────────────
+  // ── GET /api/tasks/:id (Bonus 16: Deno KV 60s cache) ────────────────────
   app.get("/api/tasks/:id", async (c) => {
     const userId = c.get("userId");
     const taskId = parseTaskId(c.req.param("id"));
     if (!taskId) return fail(c, 400, "invalid task id");
 
+    const cachedTask = await getCachedTaskItem(taskId);
+    if (cachedTask) {
+      if (cachedTask.userId !== userId) {
+        return fail(c, 403, "forbidden");
+      }
+      c.header("X-Cache", "HIT");
+      return c.json(cachedTask);
+    }
+
     const found = await findOwnedTask(taskId, userId);
     if (!found.ok) return fail(c, found.status, found.message);
 
+    await setCachedTaskItem(found.task);
+    c.header("X-Cache", "MISS");
     return c.json(found.task);
   });
 
@@ -455,7 +537,7 @@ export function createApp(db: Db) {
       .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId)))
       .returning();
 
-    invalidateUserTaskCache(userId);
+    await invalidateTaskCaches(userId, taskId);
     return c.json(updated);
   };
 
@@ -472,7 +554,7 @@ export function createApp(db: Db) {
     if (!found.ok) return fail(c, found.status, found.message);
 
     await db.db.delete(tasks).where(and(eq(tasks.id, taskId), eq(tasks.userId, userId)));
-    invalidateUserTaskCache(userId);
+    await invalidateTaskCaches(userId, taskId);
     return c.json({ deleted: true, id: taskId });
   });
 

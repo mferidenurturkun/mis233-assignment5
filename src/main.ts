@@ -6,4 +6,7 @@ import { createDb, migrate } from "./db.ts";
 const db = createDb(config.DATABASE_URL);
 await migrate(db);
 
-Deno.serve({ port: config.PORT }, createApp(db).fetch);
+const kv = await Deno.openKv();
+
+Deno.serve({ port: config.PORT }, createApp(db, { kv }).fetch);
+
