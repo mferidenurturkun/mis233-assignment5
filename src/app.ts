@@ -11,6 +11,7 @@ import {
   hashPassword,
   requireAdmin,
   requireAuth,
+  userIdFromToken,
 } from "./auth.ts";
 import type { Env } from "./auth.ts";
 import { config } from "./config.ts";
@@ -27,6 +28,12 @@ type OwnedTaskResult =
 type RateEntry = { count: number; resetAt: number };
 type CacheEntry<T> = { value: T; expiresAt: number };
 
+type TaskRealtimeEvent = {
+  type: "task.created" | "task.updated" | "task.deleted" | "task.restored";
+  taskId: number;
+  task?: TaskRow;
+};
+
 export type AppOptions = {
   kv?: Deno.Kv;
   cacheTtlMs?: number;
@@ -39,6 +46,24 @@ export function createApp(db: Db, options: AppOptions = {}) {
   const kv = options.kv;
   const taskItemCacheTtlMs = options.cacheTtlMs ?? 60_000; // Bonus 16: 60 saniye
   const adminInviteCode = options.adminCode ?? config.JWT_SECRET;
+
+  // ── Bonus 13: Kullanıcı bazlı WebSocket istemci havuzu ──────────────────
+  const wsClients = new Map<number, Set<WebSocket>>();
+
+  function broadcastTaskEvent(userId: number, event: TaskRealtimeEvent) {
+    const sockets = wsClients.get(userId);
+    if (!sockets || sockets.size === 0) return;
+    const payload = JSON.stringify(event);
+    for (const socket of sockets) {
+      if (socket.readyState === WebSocket.OPEN) {
+        try {
+          socket.send(payload);
+        } catch {
+          sockets.delete(socket);
+        }
+      }
+    }
+  }
 
   function getClientIp(c: Context<Env>): string {
     return (
@@ -222,6 +247,45 @@ export function createApp(db: Db, options: AppOptions = {}) {
     }
   });
 
+  // ── Bonus 13: WebSocket gerçek zamanlı görev bildirimleri (/ws) ─────────
+  app.get("/ws", async (c) => {
+    const headerToken = (c.req.header("authorization") ?? "").replace("Bearer ", "");
+    const token = c.req.query("token") ?? headerToken;
+    const userId = await userIdFromToken(db, token);
+    if (userId === null) {
+      return fail(c, 401, "unauthorized");
+    }
+
+    if (c.req.header("upgrade")?.toLowerCase() !== "websocket") {
+      return fail(c, 400, "websocket upgrade required");
+    }
+
+    const { socket, response } = Deno.upgradeWebSocket(c.req.raw);
+
+    socket.onopen = () => {
+      let group = wsClients.get(userId);
+      if (!group) {
+        group = new Set<WebSocket>();
+        wsClients.set(userId, group);
+      }
+      group.add(socket);
+      socket.send(JSON.stringify({ type: "connected", userId }));
+    };
+
+    const cleanupSocket = () => {
+      const group = wsClients.get(userId);
+      if (group) {
+        group.delete(socket);
+        if (group.size === 0) wsClients.delete(userId);
+      }
+    };
+
+    socket.onclose = cleanupSocket;
+    socket.onerror = cleanupSocket;
+
+    return response;
+  });
+
   // ── Bonus 8: Zod şemalarından üretilen OpenAPI 3.0 spec & Swagger UI ────
   app.get("/openapi.json", (c) => {
     const credentialsSchema = z.toJSONSchema(Credentials, { target: "openapi-3.0" });
@@ -264,6 +328,18 @@ export function createApp(db: Db, options: AppOptions = {}) {
             responses: {
               "200": { description: "Ready" },
               "503": { description: "Database unavailable" },
+            },
+          },
+        },
+        "/ws": {
+          get: {
+            summary: "WebSocket endpoint for real-time task events",
+            parameters: [
+              { name: "token", in: "query", required: true, schema: { type: "string" } },
+            ],
+            responses: {
+              "101": { description: "Switching Protocols" },
+              "401": { description: "Unauthorized" },
             },
           },
         },
@@ -728,6 +804,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
       .returning();
 
     await invalidateTaskCaches(userId);
+    broadcastTaskEvent(userId, { type: "task.created", taskId: created.id, task: created });
     return c.json(created, 201);
   });
 
@@ -784,6 +861,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
       .returning();
 
     await invalidateTaskCaches(userId, taskId);
+    broadcastTaskEvent(userId, { type: "task.updated", taskId, task: updated });
     return c.json(updated);
   };
 
@@ -806,6 +884,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
       .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId), isNull(tasks.deletedAt)));
 
     await invalidateTaskCaches(userId, taskId);
+    broadcastTaskEvent(userId, { type: "task.deleted", taskId });
     return c.json({ deleted: true, id: taskId });
   });
 
@@ -829,6 +908,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
       .returning();
 
     await invalidateTaskCaches(userId, taskId);
+    broadcastTaskEvent(userId, { type: "task.restored", taskId, task: restored });
     return c.json(restored);
   });
 

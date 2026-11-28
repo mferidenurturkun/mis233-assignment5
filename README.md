@@ -214,3 +214,6 @@ Testte bellekteki veritabanı file::memory: yerine Deno.makeTempFile ile geçici
 - `Bonus 4: Database indexes and EXPLAIN` (`idx_tasks_user_deleted_status` bileşik indeksi ve `EXPLAIN QUERY PLAN` testi eklendi)
 - `Bonus 5: Seed script` (`deno task seed` ile örnek kullanıcı ve görev oluşturan `src/seed.ts` eklendi)
 - `Bonus 9: Role-based access control` (`admin` rolü ve `GET /api/admin/tasks` uç noktası eklendi)
+- `Bonus 12: Background jobs with Deno.cron` (`src/cleanup.ts` ve `src/main.ts` içinde saatlik süresi dolmuş oturum/görev temizliği eklendi)
+- `Bonus 13: Real-time updates with WebSockets` (`GET /ws` üzerinden canlı görev olayları yayınlayan WebSocket akışı eklendi)
+- `Bonus 18: CI pipeline with GitHub Actions` (`.github/workflows/ci.yml` ile otomatik type-check, lint ve test hattı eklendi)
