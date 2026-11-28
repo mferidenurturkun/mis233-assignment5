@@ -22,13 +22,46 @@ type CacheEntry<T> = { value: T; expiresAt: number };
 export function createApp(db: Db) {
   const app = new Hono<Env>();
 
-  // ── Yardımcı: standart hata şekli ──────────────────────────────────────
+  // ── Bonus 10: Request ID & Structured JSON Request Logging ──────────────
+  app.use("*", async (c, next) => {
+    const incomingId = c.req.header("x-request-id")?.trim();
+    const requestId = incomingId && incomingId.length > 0
+      ? incomingId
+      : crypto.randomUUID();
+    c.set("requestId", requestId);
+    c.header("X-Request-Id", requestId);
+
+    const startedAt = performance.now();
+    await next();
+    c.header("X-Request-Id", requestId);
+
+    const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
+    console.log(
+      JSON.stringify({
+        requestId,
+        method: c.req.method,
+        path: c.req.path,
+        status: c.res.status,
+        durationMs,
+      }),
+    );
+  });
+
+  // ── Yardımcı: standart hata şekli (requestId dahil) ─────────────────────
   const fail = (
     c: Context<Env>,
     status: ContentfulStatusCode,
     message: string,
     issues?: unknown[],
-  ) => c.json({ error: message, ...(issues ? { issues } : {}) }, status);
+  ) =>
+    c.json(
+      {
+        error: message,
+        requestId: c.get("requestId"),
+        ...(issues ? { issues } : {}),
+      },
+      status,
+    );
 
   // ── Rate Limit & Cache ──────────────────────────────────────────────────
   const rateBuckets = new Map<string, RateEntry>();
@@ -77,7 +110,15 @@ export function createApp(db: Db) {
       await db.client.execute("SELECT 1");
       return c.json({ ok: true, db: "ok" });
     } catch {
-      return c.json({ ok: false, db: "unavailable", error: "database unavailable" }, 503);
+      return c.json(
+        {
+          ok: false,
+          db: "unavailable",
+          error: "database unavailable",
+          requestId: c.get("requestId"),
+        },
+        503,
+      );
     }
   });
 
@@ -435,8 +476,13 @@ export function createApp(db: Db) {
     return c.json({ deleted: true, id: taskId });
   });
 
-  // ── 404 ─────────────────────────────────────────────────────────────────
+  // ── 404 & Error handler ─────────────────────────────────────────────────
   app.notFound((c) => fail(c, 404, "not found"));
+  app.onError((err, c) => {
+    console.error("Unhandled error:", err);
+    return fail(c, 500, "internal server error");
+  });
 
   return app;
 }
+

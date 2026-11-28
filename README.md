@@ -174,6 +174,18 @@ http://127.0.0.1:5173/
 ile siteme giriş yaptım ama maalesef "müco@gmail.com" ile register olamadım. Bana "validation  failed" hatası verdi.  :( Sadece İngilizce harfler kullanmam gerekiyormuş. (ASCII) Ben de muco@gmail.com ile giriş yaptım. Şifremi de "123456789.." koydum. Bu sefer oldu neyseki :D Ayrıca curl için deneme amaçlı kullandığım "nur@example.com" maili de çalışıyordu elhamdülillah.  
 
 
+7. 
+
+Inline 'npm:', 'jsr:' or 'https:' dependency not all... deno-lint(no-import-prefix) [Ln 2, Col 44]
+Add it as a dependency in a deno.json or package.json instead and reference it here via its bar...
+
+Missing version in specifier deno-lint(no-unversioned-import) [Ln 2, Col 44]
+Add a version requirement after the package name
+
+Bonus 11 için böyle hatamsı yazılar yani problem verdi. Ben de "jsr:@std/assert" ifadesini "@std/assert" olarak değştirdimm. 
+
+
+
 
 
 ## Bonuses claimed
@@ -183,3 +195,4 @@ ile siteme giriş yaptım ama maalesef "müco@gmail.com" ile register olamadım.
 - `Bonus 3: Docker` (Handout Bonus 17: `Dockerfile` oluşturuldu)
 - `Bonus 4: Git repository` (Handout Bonus 20: GitHub reposunda düzenli commit geçmişiyle geliştirildi)
 - `Bonus 11: Health, readiness and configuration` (`src/config.ts` ile doğrulanmış konfigürasyon ve `GET /ready` eklendi)
+- `Bonus 10: Logging and request ids` (Her istek için tek satırlık JSON log, `X-Request-Id` yanıt başlığı ve hata gövdelerinde `requestId` eklendi)

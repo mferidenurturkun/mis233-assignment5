@@ -1,5 +1,5 @@
 // MÜBECCEL FERİDE NUR TÜRKÜN, 2024502063
-import { assertEquals, assertThrows } from "jsr:@std/assert";
+import { assertEquals, assertThrows } from "@std/assert";
 import { parseConfig } from "../src/config.ts";
 import { createDb, migrate } from "../src/db.ts";
 import { createApp } from "../src/app.ts";
@@ -36,7 +36,6 @@ Deno.test("Bonus 11: GET /health and GET /ready verify server and database", asy
   assertEquals(readyRes.status, 200);
   assertEquals(await readyRes.json(), { ok: true, db: "ok" });
 
-  // Veritabanı kapatıldığında /ready 503 dönmeli
   db.client.close();
   const downRes = await app.request("/ready");
   assertEquals(downRes.status, 503);
@@ -44,3 +43,4 @@ Deno.test("Bonus 11: GET /health and GET /ready verify server and database", asy
   assertEquals(downBody.ok, false);
   assertEquals(downBody.db, "unavailable");
 });
+
