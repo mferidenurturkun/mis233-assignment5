@@ -38,6 +38,16 @@ export async function migrate({ client }: Db) {
        deleted_at INTEGER,
        created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
      )`,
+    `CREATE TABLE IF NOT EXISTS attachments (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       task_id INTEGER NOT NULL REFERENCES tasks(id),
+       user_id INTEGER NOT NULL REFERENCES users(id),
+       filename TEXT NOT NULL,
+       content_type TEXT NOT NULL,
+       size INTEGER NOT NULL,
+       storage_path TEXT NOT NULL,
+       created_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+     )`,
   ]);
 
   // Mevcut yerel veritabanı dosyaları için eksik sütunları güvenle ekle
@@ -58,5 +68,7 @@ export async function migrate({ client }: Db) {
        ON tasks(user_id, deleted_at, status)`,
     `CREATE INDEX IF NOT EXISTS idx_sessions_user_id
        ON sessions(user_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_attachments_task_id
+       ON attachments(task_id)`,
   ]);
 }

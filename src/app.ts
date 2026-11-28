@@ -4,13 +4,15 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "./db.ts";
-import { tasks, users } from "./schema.ts";
+import { attachments, tasks, users } from "./schema.ts";
 import {
   checkPassword,
-  createSession,
+  createAuthTokens,
   hashPassword,
   requireAdmin,
   requireAuth,
+  revokeRefreshToken,
+  rotateRefreshToken,
   userIdFromToken,
 } from "./auth.ts";
 import type { Env } from "./auth.ts";
@@ -38,6 +40,7 @@ export type AppOptions = {
   kv?: Deno.Kv;
   cacheTtlMs?: number;
   adminCode?: string;
+  uploadsDir?: string;
 };
 
 /** Build the whole application around a database, so tests can give it their own. */
@@ -46,6 +49,8 @@ export function createApp(db: Db, options: AppOptions = {}) {
   const kv = options.kv;
   const taskItemCacheTtlMs = options.cacheTtlMs ?? 60_000; // Bonus 16: 60 saniye
   const adminInviteCode = options.adminCode ?? config.JWT_SECRET;
+  const uploadsDir = options.uploadsDir ?? "./uploads";
+  const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 
   // ── Bonus 13: Kullanıcı bazlı WebSocket istemci havuzu ──────────────────
   const wsClients = new Map<number, Set<WebSocket>>();
@@ -205,6 +210,10 @@ export function createApp(db: Db, options: AppOptions = {}) {
     adminCode: z.string().optional(),
   });
 
+  const RefreshBody = z.object({
+    refreshToken: z.string().min(1),
+  });
+
   const CreateTaskBody = z.object({
     title: z.string().trim().min(1),
     status: z.enum(TASK_STATUSES).optional(),
@@ -306,6 +315,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
           bearerAuth: {
             type: "http",
             scheme: "bearer",
+            bearerFormat: "JWT",
           },
         },
         schemas: {
@@ -375,7 +385,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
         },
         "/auth/login": {
           post: {
-            summary: "Login and obtain bearer token",
+            summary: "Login and obtain JWT access token and refresh token",
             requestBody: {
               required: true,
               content: {
@@ -390,6 +400,21 @@ export function createApp(db: Db, options: AppOptions = {}) {
               "401": { description: "Invalid email or password" },
               "429": { description: "Too many failed login attempts" },
             },
+          },
+        },
+        "/auth/refresh": {
+          post: {
+            summary: "Exchange refresh token for a new JWT and rotated refresh token",
+            responses: {
+              "200": { description: "Tokens rotated" },
+              "401": { description: "Invalid or expired refresh token" },
+            },
+          },
+        },
+        "/auth/logout": {
+          post: {
+            summary: "Revoke refresh token",
+            responses: { "200": { description: "Logged out" } },
           },
         },
         "/api/me/summary": {
@@ -530,6 +555,21 @@ export function createApp(db: Db, options: AppOptions = {}) {
             },
           },
         },
+        "/api/tasks/{id}/attachments": {
+          get: {
+            summary: "List file attachments for a task",
+            security: [{ bearerAuth: [] }],
+            responses: { "200": { description: "Attachments list" } },
+          },
+          post: {
+            summary: "Upload a file attachment (multipart/form-data) to a task",
+            security: [{ bearerAuth: [] }],
+            responses: {
+              "201": { description: "Uploaded" },
+              "400": { description: "Invalid file" },
+            },
+          },
+        },
       },
     });
   });
@@ -622,7 +662,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
     );
   });
 
-  // ── POST /auth/login ────────────────────────────────────────────────────
+  // ── POST /auth/login (Bonus 6: JWT + Bonus 7: Refresh token) ────────────
   app.post("/auth/login", async (c) => {
     const ip = getClientIp(c);
     const now = Date.now();
@@ -648,8 +688,33 @@ export function createApp(db: Db, options: AppOptions = {}) {
     }
 
     loginFailures.delete(ip);
-    const token = await createSession(db, user.id);
-    return c.json({ token });
+    const tokens = await createAuthTokens(db, user.id, user.role);
+    return c.json(tokens);
+  });
+
+  // ── Bonus 7: POST /auth/refresh & POST /auth/logout ─────────────────────
+  app.post("/auth/refresh", async (c) => {
+    const parsed = RefreshBody.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return fail(c, 400, "validation failed", parsed.error.issues);
+    }
+
+    const rotated = await rotateRefreshToken(db, parsed.data.refreshToken);
+    if (!rotated) {
+      return fail(c, 401, "invalid or expired refresh token");
+    }
+
+    return c.json(rotated);
+  });
+
+  app.post("/auth/logout", async (c) => {
+    const parsed = RefreshBody.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return fail(c, 400, "validation failed", parsed.error.issues);
+    }
+
+    await revokeRefreshToken(db, parsed.data.refreshToken);
+    return c.json({ ok: true });
   });
 
   // ── Auth middleware: /api/* altındaki her route için ───────────────────
@@ -910,6 +975,111 @@ export function createApp(db: Db, options: AppOptions = {}) {
     await invalidateTaskCaches(userId, taskId);
     broadcastTaskEvent(userId, { type: "task.restored", taskId, task: restored });
     return c.json(restored);
+  });
+
+  // ── Bonus 14: File attachments (multipart/form-data) ────────────────────
+  app.post("/api/tasks/:id/attachments", async (c) => {
+    const userId = c.get("userId");
+    const taskId = parseTaskId(c.req.param("id"));
+    if (!taskId) return fail(c, 400, "invalid task id");
+
+    const found = await findOwnedTask(taskId, userId);
+    if (!found.ok) return fail(c, found.status, found.message);
+
+    const formData = await c.req.formData().catch(() => null);
+    const file = formData?.get("file");
+    if (!(file instanceof File) || file.size === 0) {
+      return fail(c, 400, "non-empty file field is required");
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return fail(c, 400, "file exceeds 5MB limit");
+    }
+
+    await Deno.mkdir(uploadsDir, { recursive: true });
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_") || "attachment.bin";
+    const storagePath = `${uploadsDir}/${crypto.randomUUID()}-${safeName}`;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    await Deno.writeFile(storagePath, bytes);
+
+    const [saved] = await db.db
+      .insert(attachments)
+      .values({
+        taskId,
+        userId,
+        filename: file.name || safeName,
+        contentType: file.type || "application/octet-stream",
+        size: file.size,
+        storagePath,
+      })
+      .returning();
+
+    return c.json(
+      {
+        id: saved.id,
+        taskId: saved.taskId,
+        filename: saved.filename,
+        contentType: saved.contentType,
+        size: saved.size,
+        createdAt: saved.createdAt,
+      },
+      201,
+    );
+  });
+
+  app.get("/api/tasks/:id/attachments", async (c) => {
+    const userId = c.get("userId");
+    const taskId = parseTaskId(c.req.param("id"));
+    if (!taskId) return fail(c, 400, "invalid task id");
+
+    const found = await findOwnedTask(taskId, userId);
+    if (!found.ok) return fail(c, found.status, found.message);
+
+    const rows = await db.db
+      .select({
+        id: attachments.id,
+        taskId: attachments.taskId,
+        filename: attachments.filename,
+        contentType: attachments.contentType,
+        size: attachments.size,
+        createdAt: attachments.createdAt,
+      })
+      .from(attachments)
+      .where(and(eq(attachments.taskId, taskId), eq(attachments.userId, userId)))
+      .orderBy(asc(attachments.id));
+
+    return c.json({ items: rows });
+  });
+
+  app.get("/api/tasks/:id/attachments/:attachmentId", async (c) => {
+    const userId = c.get("userId");
+    const taskId = parseTaskId(c.req.param("id"));
+    const attachmentId = parseTaskId(c.req.param("attachmentId"));
+    if (!taskId || !attachmentId) return fail(c, 400, "invalid id");
+
+    const found = await findOwnedTask(taskId, userId);
+    if (!found.ok) return fail(c, found.status, found.message);
+
+    const [item] = await db.db
+      .select()
+      .from(attachments)
+      .where(
+        and(
+          eq(attachments.id, attachmentId),
+          eq(attachments.taskId, taskId),
+          eq(attachments.userId, userId),
+        ),
+      );
+
+    if (!item) return fail(c, 404, "attachment not found");
+
+    const fileBytes = await Deno.readFile(item.storagePath);
+    return new Response(fileBytes, {
+      status: 200,
+      headers: {
+        "Content-Type": item.contentType,
+        "Content-Disposition": `attachment; filename="${item.filename}"`,
+      },
+    });
   });
 
   // ── 404 & Error handler ─────────────────────────────────────────────────

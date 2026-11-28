@@ -11,7 +11,7 @@ export const users = sqliteTable("users", {
   createdAt: integer("created_at").notNull().default(sql`(strftime('%s','now'))`),
 });
 
-// Sessions table
+// Sessions / Refresh tokens table (Bonus 7)
 export const sessions = sqliteTable("sessions", {
   token: text("token").primaryKey(),
   userId: integer("user_id").notNull().references(() => users.id),
@@ -41,4 +41,20 @@ export const tasks = sqliteTable(
       table.status,
     ),
   ],
+);
+
+// Attachments table (Bonus 14: task file uploads)
+export const attachments = sqliteTable(
+  "attachments",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    taskId: integer("task_id").notNull().references(() => tasks.id),
+    userId: integer("user_id").notNull().references(() => users.id),
+    filename: text("filename").notNull(),
+    contentType: text("content_type").notNull(),
+    size: integer("size").notNull(),
+    storagePath: text("storage_path").notNull(),
+    createdAt: integer("created_at").notNull().default(sql`(strftime('%s','now'))`),
+  },
+  (table) => [index("idx_attachments_task_id").on(table.taskId)],
 );
