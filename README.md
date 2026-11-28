@@ -195,6 +195,26 @@ Testte bellekteki veritabanı file::memory: yerine Deno.makeTempFile ile geçici
 
 
 
+9. 
+
+Siteyi bizzat chrome da görmek için deno task dev çalıştırdığımda sunucu açılmadı ve şu hatayı verdi:
+
+PS C:\Users\mubec\Downloads\starter> deno task dev
+Task dev deno run -A --watch src/main.ts
+Watcher Process started.
+error: Uncaught (in promise) TypeError: Deno.cron is not a function
+Deno.cron("cleanup-expired-sessions-and-tasks", "0 * * * *", async () => {
+     ^
+    at file:///C:/Users/mubec/Downloads/starter/src/main.ts:13:6
+
+    info: Deno.cron() is an unstable API.
+    hint: Run again with `--unstable-cron` flag to enable this API.
+Watcher Process failed. Restarting on file change... 
+
+Bonus 12 için eklediğim Deno.cron() özelliği Deno'da henüz unstable olduğu için izin gerekiyormuş. deno.json dosyasındaki "unstable": ["kv"] satırını "unstable": ["kv", "cron"] olarak değştirdim.
+
+
+
 
 
 

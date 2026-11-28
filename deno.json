@@ -1,5 +1,5 @@
 {
-  "unstable": ["kv"],
+  "unstable": ["kv", "cron"],
   "tasks": {
     "dev": "deno run -A --watch src/main.ts",
     "start": "deno run -A src/main.ts",
