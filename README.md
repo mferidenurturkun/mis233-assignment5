@@ -178,5 +178,7 @@ ile siteme giriş yaptım ama maalesef "müco@gmail.com" ile register olamadım.
 
 ## Bonuses claimed
 
-Write `Bonus 1: OpenAPI`, `Bonus 2: Rate limit and cache`, `Bonus 3: Docker`,
-`Bonus 4: Git repository` here, only for those you did.
+- `Bonus 1: OpenAPI` (Handout Bonus 8: `/openapi.json` şeması eklendi)
+- `Bonus 2: Rate limit and cache` (Handout Bonus 15 & 16: rate limiting ve cache eklendi)
+- `Bonus 3: Docker` (Handout Bonus 17: `Dockerfile` oluşturuldu)
+- `Bonus 4: Git repository` (Handout Bonus 20: GitHub reposunda düzenli commit geçmişiyle geliştirildi)
