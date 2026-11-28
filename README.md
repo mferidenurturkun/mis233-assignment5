@@ -206,7 +206,7 @@ Sonuca "ok: true" veya "ok: false" diye net bir etiket "OwnedTaskResult" koydum 
 
 4. Offf evettttt hiç bir şey değiştirmemişim aslında. Neyse hayırlısı :P
 
-5.
+5. 
 
 PS C:\Users\mubec\Downloads\starter> curl.exe -s http://localhost:8000/health {"ok":true}
 
@@ -230,7 +230,7 @@ register ve login komutlarında terminal -d "..." içindeki \" tırnak işaretle
 temizlediği için sunucuya bozuk JSON gitti; kodumuzdaki .catch(() => ({})) de bunu boş
 obje {} saydığı için hata verdi.
 
-6.
+6. 
 
 http://127.0.0.1:5173/
 
@@ -240,7 +240,7 @@ ile siteme giriş yaptım ama maalesef "müco@gmail.com" ile register olamadım.
 oldu neyseki :D Ayrıca curl için deneme amaçlı kullandığım "nur@example.com" maili de
 çalışıyordu elhamdülillah.
 
-7.
+7. 
 
 Inline 'npm:', 'jsr:' or 'https:' dependency not all... deno-lint(no-import-prefix) [Ln 2,
 Col 44] Add it as a dependency in a deno.json or package.json instead and reference it
@@ -252,7 +252,8 @@ requirement after the package name
 Bonus 11 için böyle hatamsı yazılar yani problem verdi. Ben de "jsr:@std/assert" ifadesini
 "@std/assert" olarak değştirdimm.
 
-8.
+8. 
+
 
 Bonus 2 için kayıt işlemine veritabanı güvenlik kilidi transaction ekledim. Ama Bonus 16
 testinde veritabanını bilgisayarda dosya açmadan sadece bellekte file::memory:
@@ -265,7 +266,8 @@ Bonus 16: Deno KV caches GET /api/tasks/:id and invalidates on PATCH and DELETE 
 Testte bellekteki veritabanı file::memory: yerine Deno.makeTempFile ile geçici bir .db
 dosyası oluşturdum. Bu sayede işlem bitince tablolar silinmedi ve çalıştı.
 
-9.
+
+9. 
 
 Siteyi bizzat chrome da görmek için deno task dev çalıştırdığımda sunucu açılmadı ve şu
 hatayı verdi:
@@ -284,7 +286,80 @@ Bonus 12 için eklediğim Deno.cron() özelliği Deno'da henüz unstable olduğu
 gerekiyormuş. deno.json dosyasındaki "unstable": ["kv"] satırını "unstable": ["kv",
 "cron"] olarak değştirdim. Ama herhalde çok sağlam patladım diye korktum :/
 
-## Bonuses claimed
+
+10. 
+
+PS C:\Users\mubec\Downloads\starter> deno fmt
+Checked 33 files
+PS C:\Users\mubec\Downloads\starter> deno lint
+error[jsx-button-has-type]: `button` elements must have a `type` attribute
+   --> C:\Users\mubec\Downloads\starter\ui\src\App.tsx:126:14
+    | 
+126 |             <button onClick={() => auth("login")}>Log in</button>{" "}
+    |              ^^^^^^
+    = hint: Add a `type` attribute with a value of `button`, `submit` or `reset`
+
+  docs: https://docs.deno.com/lint/rules/jsx-button-has-type
+
+
+error[jsx-button-has-type]: `button` elements must have a `type` attribute
+   --> C:\Users\mubec\Downloads\starter\ui\src\App.tsx:127:14
+    | 
+127 |             <button onClick={() => auth("register")}>Register</button>
+    |              ^^^^^^
+    = hint: Add a `type` attribute with a value of `button`, `submit` or `reset`
+
+  docs: https://docs.deno.com/lint/rules/jsx-button-has-type
+
+
+error[jsx-button-has-type]: `button` elements must have a `type` attribute
+   --> C:\Users\mubec\Downloads\starter\ui\src\App.tsx:134:16
+    | 
+134 |               <button
+    |                ^^^^^^
+    = hint: Add a `type` attribute with a value of `button`, `submit` or `reset`
+
+  docs: https://docs.deno.com/lint/rules/jsx-button-has-type
+
+
+error[jsx-button-has-type]: `button` elements must have a `type` attribute
+   --> C:\Users\mubec\Downloads\starter\ui\src\App.tsx:149:16
+    | 
+149 |               <button>Add</button>
+    |                ^^^^^^
+    = hint: Add a `type` attribute with a value of `button`, `submit` or `reset`
+
+  docs: https://docs.deno.com/lint/rules/jsx-button-has-type
+
+
+error[jsx-button-has-type]: `button` elements must have a `type` attribute
+   --> C:\Users\mubec\Downloads\starter\ui\src\App.tsx:154:30
+    | 
+154 |                   {t.title} <button onClick={() => advance(t)}>{t.status}</button>{" "}
+    |                              ^^^^^^
+    = hint: Add a `type` attribute with a value of `button`, `submit` or `reset`
+
+  docs: https://docs.deno.com/lint/rules/jsx-button-has-type
+
+
+error[jsx-button-has-type]: `button` elements must have a `type` attribute
+   --> C:\Users\mubec\Downloads\starter\ui\src\App.tsx:155:20
+    | 
+155 |                   <button onClick={() => remove(t)} aria-label="delete">x</button>
+    |                    ^^^^^^
+    = hint: Add a `type` attribute with a value of `button`, `submit` or `reset`
+
+  docs: https://docs.deno.com/lint/rules/jsx-button-has-type
+
+
+Found 6 problems
+Checked 24 files
+
+diye hata yedim deno lint yapınca. Ben de dosyayı lint dışı bırakmak için "lint": { "exclude": ["ui/"] } deno.json a bu kodu girdim.
+
+
+
+
 
 ## Bonuses claimed
 
