@@ -185,7 +185,9 @@ Add a version requirement after the package name
 Bonus 11 için böyle hatamsı yazılar yani problem verdi. Ben de "jsr:@std/assert" ifadesini "@std/assert" olarak değştirdimm. 
 
 
-8. Bonus 2 için kayıt işlemine veritabanı güvenlik kilidi transaction ekledim. Ama Bonus 16 testinde veritabanını bilgisayarda dosya açmadan sadece bellekte file::memory: çalıştırdığım için, kayıt işlemi biter bitmez kütüphane bütün tabloları sıfırlıyormuş. Deno task test yapınca da şunu verdi
+8. 
+
+Bonus 2 için kayıt işlemine veritabanı güvenlik kilidi transaction ekledim. Ama Bonus 16 testinde veritabanını bilgisayarda dosya açmadan sadece bellekte file::memory: çalıştırdığım için, kayıt işlemi biter bitmez kütüphane bütün tabloları sıfırlıyormuş. Deno task test yapınca da şunu verdi
 
 Bonus 16: Deno KV caches GET /api/tasks/:id and invalidates on PATCH and DELETE => ./tests/bonus15_16_test.ts:56:6
 
